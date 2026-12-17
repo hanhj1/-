@@ -35,6 +35,8 @@ namespace HookPlatformer.EditorTools
             Sprite groundSprite = EnsurePlaceholderSprite("GroundPlaceholder", 32, 32, new Color(0.32f, 0.36f, 0.43f));
             Sprite platformSprite = EnsurePlaceholderSprite("PlatformPlaceholder", 32, 32, new Color(0.95f, 0.62f, 0.25f));
             Sprite hookTipSprite = EnsurePlaceholderSprite("HookTipPlaceholder", 32, 32, Color.white);
+            // 占位图用白色，激活状态颜色由 Checkpoint 组件染色。
+            Sprite checkpointSprite = EnsurePlaceholderSprite("CheckpointPlaceholder", 24, 48, Color.white);
 
             GameConfig config = EnsureConfigs(
                 groundLayer, playerSprite, groundSprite, platformSprite, hookTipSprite);
@@ -42,8 +44,9 @@ namespace HookPlatformer.EditorTools
             GameObject playerPrefab = EnsurePlayerPrefab(config, playerLayer);
             GameObject groundPrefab = EnsureBlockPrefab("GroundBlock", config, BlockType.Ground, groundLayer);
             GameObject platformPrefab = EnsureBlockPrefab("PlatformBlock", config, BlockType.Platform, groundLayer);
+            GameObject checkpointPrefab = EnsureCheckpointPrefab(checkpointSprite);
 
-            bool sceneExisted = BuildScene(config, playerPrefab, groundPrefab, platformPrefab, false);
+            bool sceneExisted = BuildScene(config, playerPrefab, groundPrefab, platformPrefab, checkpointPrefab, false);
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
@@ -63,16 +66,103 @@ namespace HookPlatformer.EditorTools
             GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabFolder + "/Player.prefab");
             GameObject groundPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabFolder + "/GroundBlock.prefab");
             GameObject platformPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabFolder + "/PlatformBlock.prefab");
+            GameObject checkpointPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabFolder + "/Checkpoint.prefab");
 
-            if (config == null || playerPrefab == null || groundPrefab == null || platformPrefab == null)
+            if (config == null || playerPrefab == null || groundPrefab == null || platformPrefab == null || checkpointPrefab == null)
             {
                 Debug.LogWarning("[SampleContentBuilder] 缺少配置或预制体，请先执行 Tools/Platformer/Build Sample Content。");
                 return;
             }
 
-            BuildScene(config, playerPrefab, groundPrefab, platformPrefab, true);
+            BuildScene(config, playerPrefab, groundPrefab, platformPrefab, checkpointPrefab, true);
             AssetDatabase.SaveAssets();
             Debug.Log("[SampleContentBuilder] 示例场景已重建：" + ScenePath);
+        }
+
+        /// <summary>
+        /// 向当前打开的场景补充存档点配置：RespawnManager 与 Checkpoint，
+        /// 不重建、不覆盖场景，也不重置已有配置与对象；不自动保存场景。
+        /// </summary>
+        [MenuItem("Tools/Platformer/Add Respawn Setup To Open Scene")]
+        public static void AddRespawnSetupToOpenScene()
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            if (!scene.IsValid() || !scene.isLoaded)
+            {
+                Debug.LogWarning("[SampleContentBuilder] 当前没有打开的场景，无法补充存档点。");
+                return;
+            }
+
+            GameConfig config = AssetDatabase.LoadAssetAtPath<GameConfig>(ConfigFolder + "/GameConfig.asset");
+            if (config == null)
+            {
+                Debug.LogWarning("[SampleContentBuilder] 缺少 GameConfig.asset，请先执行 Tools/Platformer/Build Sample Content。");
+                return;
+            }
+
+            bool changed = false;
+
+            if (config.respawn == null)
+            {
+                RespawnConfig respawn = GetOrCreate<RespawnConfig>(ConfigFolder + "/RespawnConfig.asset", out _);
+                config.respawn = respawn;
+                EditorUtility.SetDirty(config);
+                changed = true;
+            }
+
+            PlayerController player = Object.FindObjectOfType<PlayerController>();
+
+            RespawnManager respawnManager = Object.FindObjectOfType<RespawnManager>();
+            if (respawnManager == null)
+            {
+                GameFlowController flow = Object.FindObjectOfType<GameFlowController>();
+                GameObject host = flow != null ? flow.gameObject : new GameObject("RespawnManager");
+                respawnManager = host.AddComponent<RespawnManager>();
+                SetObjectReference(respawnManager, "config", config);
+                if (player != null)
+                {
+                    SetObjectReference(respawnManager, "player", player);
+                }
+
+                changed = true;
+            }
+            else
+            {
+                if (SetObjectReferenceIfNull(respawnManager, "config", config))
+                {
+                    changed = true;
+                }
+
+                if (player != null && SetObjectReferenceIfNull(respawnManager, "player", player))
+                {
+                    changed = true;
+                }
+            }
+
+            if (Object.FindObjectsOfType<Checkpoint>().Length == 0)
+            {
+                Sprite checkpointSprite = EnsurePlaceholderSprite("CheckpointPlaceholder", 24, 48, Color.white);
+                GameObject checkpointPrefab = EnsureCheckpointPrefab(checkpointSprite);
+                GameObject checkpointObject = checkpointPrefab != null
+                    ? PrefabUtility.InstantiatePrefab(checkpointPrefab) as GameObject
+                    : null;
+                if (checkpointObject != null)
+                {
+                    checkpointObject.name = "Checkpoint";
+                    checkpointObject.transform.position = player != null ? player.transform.position : Vector3.zero;
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+            {
+                Debug.Log("[SampleContentBuilder] 当前场景已包含 RespawnManager 与 Checkpoint，无需重复添加。");
+                return;
+            }
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[SampleContentBuilder] 已在当前场景补充 RespawnManager 与 Checkpoint。场景未自动保存，请确认后手动保存。");
         }
 
         private static void EnsureFolders()
@@ -199,6 +289,7 @@ namespace HookPlatformer.EditorTools
             EnvironmentArtConfig environmentArt = GetOrCreate<EnvironmentArtConfig>(ConfigFolder + "/EnvironmentArtConfig.asset", out _);
             CameraScriptConfig cameraScript = GetOrCreate<CameraScriptConfig>(ConfigFolder + "/CameraScriptConfig.asset", out _);
             CameraConfig camera = GetOrCreate<CameraConfig>(ConfigFolder + "/CameraConfig.asset", out _);
+            RespawnConfig respawn = GetOrCreate<RespawnConfig>(ConfigFolder + "/RespawnConfig.asset", out _);
             GameConfig game = GetOrCreate<GameConfig>(ConfigFolder + "/GameConfig.asset", out _);
 
             // 已存在的配置不重置数值，只补齐缺失的引用和图层。
@@ -281,6 +372,11 @@ namespace HookPlatformer.EditorTools
                 game.camera = camera;
             }
 
+            if (game.respawn == null)
+            {
+                game.respawn = respawn;
+            }
+
             EditorUtility.SetDirty(character);
             EditorUtility.SetDirty(grapple);
             EditorUtility.SetDirty(input);
@@ -288,6 +384,7 @@ namespace HookPlatformer.EditorTools
             EditorUtility.SetDirty(environmentArt);
             EditorUtility.SetDirty(cameraScript);
             EditorUtility.SetDirty(camera);
+            EditorUtility.SetDirty(respawn);
             EditorUtility.SetDirty(game);
 
             return game;
@@ -400,6 +497,26 @@ namespace HookPlatformer.EditorTools
             return prefab;
         }
 
+        private static GameObject EnsureCheckpointPrefab(Sprite checkpointSprite)
+        {
+            string path = PrefabFolder + "/Checkpoint.prefab";
+            GameObject existing = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (existing != null)
+            {
+                return existing;
+            }
+
+            GameObject checkpoint = new GameObject("Checkpoint");
+            SpriteRenderer sprite = checkpoint.AddComponent<SpriteRenderer>();
+            sprite.sprite = checkpointSprite;
+            sprite.sortingOrder = 1;
+            checkpoint.AddComponent<Checkpoint>();
+
+            GameObject prefab = PrefabUtility.SaveAsPrefabAsset(checkpoint, path);
+            Object.DestroyImmediate(checkpoint);
+            return prefab;
+        }
+
         /// <summary>
         /// 把 GameConfig 写入组件上序列化的 config 字段。
         /// </summary>
@@ -423,10 +540,38 @@ namespace HookPlatformer.EditorTools
         }
 
         /// <summary>
+        /// 仅在序列化字段为空时写入引用，返回是否发生了修改。
+        /// </summary>
+        private static bool SetObjectReferenceIfNull(Component component, string fieldName, Object value)
+        {
+            if (value == null)
+            {
+                return false;
+            }
+
+            SerializedObject serialized = new SerializedObject(component);
+            SerializedProperty property = serialized.FindProperty(fieldName);
+            if (property == null)
+            {
+                Debug.LogWarning("[SampleContentBuilder] 找不到序列化字段：" + component.GetType().Name + "." + fieldName);
+                return false;
+            }
+
+            if (property.objectReferenceValue != null)
+            {
+                return false;
+            }
+
+            property.objectReferenceValue = value;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            return true;
+        }
+
+        /// <summary>
         /// 创建示例场景。返回 true 表示场景已存在且未覆盖。
         /// </summary>
         private static bool BuildScene(GameConfig config, GameObject playerPrefab, GameObject groundPrefab,
-            GameObject platformPrefab, bool overwrite)
+            GameObject platformPrefab, GameObject checkpointPrefab, bool overwrite)
         {
             if (!overwrite && File.Exists(ScenePath))
             {
@@ -435,6 +580,9 @@ namespace HookPlatformer.EditorTools
 
             // 以 Additive 方式创建，避免替换用户当前打开的场景。
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+
+            // 目标场景若仍在编辑器中打开，先关闭旧场景，否则无法将新场景保存到同一路径。
+            CloseLoadedSceneAtPath(ScenePath);
 
             GameObject cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
@@ -463,11 +611,37 @@ namespace HookPlatformer.EditorTools
             SetConfig(flowController, config);
             SetObjectReference(flowController, "player", playerInstance.GetComponent<PlayerController>());
             SetObjectReference(flowController, "cameraController", cameraController);
+
+            RespawnManager respawnManager = flowObject.AddComponent<RespawnManager>();
+            SetConfig(respawnManager, config);
+            SetObjectReference(respawnManager, "player", playerInstance.GetComponent<PlayerController>());
             SceneManager.MoveGameObjectToScene(flowObject, scene);
+
+            Place(checkpointPrefab, scene, "Checkpoint A", new Vector3(-8f, -1.7f, 0f), Vector3.one);
+            Place(checkpointPrefab, scene, "Checkpoint B", new Vector3(8f, -1.7f, 0f), Vector3.one);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorSceneManager.CloseScene(scene, true);
+
+            // 若重建时关闭的是唯一打开的场景，重新打开新场景，避免编辑器中没有已加载场景。
+            if (SceneManager.sceneCount == 0)
+            {
+                EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            }
+
             return false;
+        }
+
+        private static void CloseLoadedSceneAtPath(string path)
+        {
+            for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
+            {
+                Scene openScene = SceneManager.GetSceneAt(i);
+                if (openScene.isLoaded && openScene.path == path)
+                {
+                    EditorSceneManager.CloseScene(openScene, true);
+                }
+            }
         }
 
         private static GameObject Place(GameObject prefab, Scene scene, string name, Vector3 position, Vector3 scale)

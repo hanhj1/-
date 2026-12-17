@@ -139,7 +139,7 @@ namespace HookPlatformer
             }
 
             Vector3 target = followTarget.position + cameraConfig.followOffset;
-            target = ClampToBounds(target, cameraConfig.bounds);
+            target = ClampToBounds(target, cameraConfig);
             transform.position = target;
         }
 
@@ -209,16 +209,16 @@ namespace HookPlatformer
             Vector3 result = new Vector3(position.x, position.y, z);
             if (cameraConfig != null)
             {
-                result = ClampToBounds(result, cameraConfig.bounds);
+                result = ClampToBounds(result, cameraConfig);
             }
 
             return result;
         }
 
-        private static Vector3 ClampToBounds(Vector3 position, Rect bounds)
+        private static Vector3 ClampToBounds(Vector3 position, CameraConfig cameraConfig)
         {
-            position.x = Mathf.Clamp(position.x, bounds.xMin, bounds.xMax);
-            position.y = Mathf.Clamp(position.y, bounds.yMin, bounds.yMax);
+            position.x = Mathf.Clamp(position.x, cameraConfig.minX, cameraConfig.maxX);
+            position.y = Mathf.Clamp(position.y, cameraConfig.minY, cameraConfig.maxY);
             return position;
         }
 

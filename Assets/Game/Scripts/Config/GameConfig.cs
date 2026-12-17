@@ -19,6 +19,10 @@ namespace HookPlatformer.Config
         [Tooltip("摄像头跟随范围与默认剧本配置。")]
         public CameraConfig camera;
 
+        [Header("存档与复活")]
+        [Tooltip("掉落死亡阈值配置。")]
+        public RespawnConfig respawn;
+
         [Header("美术配置")]
         [Tooltip("角色、钩头、绳索的美术引用。可为空，运行时使用占位图。")]
         public CharacterArtConfig characterArt;

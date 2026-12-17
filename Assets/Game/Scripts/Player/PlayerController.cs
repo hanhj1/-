@@ -52,6 +52,9 @@ namespace HookPlatformer
         /// <summary>碰撞盒中心，钩锁的瞄准、绳索起点和圆周计算都以它为准。</summary>
         public Vector2 Center => boxCollider.bounds.center;
 
+        /// <summary>碰撞盒的世界包围盒。</summary>
+        public Bounds Bounds => boxCollider.bounds;
+
         private void Awake()
         {
             boxCollider = GetComponent<BoxCollider2D>();
@@ -269,6 +272,33 @@ namespace HookPlatformer
         }
 
         /// <summary>
+        /// 掉落死亡或复活：收起钩锁、清空速度与跳跃缓冲，并传送到指定位置。
+        /// </summary>
+        public void Respawn(Vector2 position)
+        {
+            GrappleHook hook = GetComponent<GrappleHook>();
+            if (hook != null)
+            {
+                hook.ForceIdle();
+            }
+
+            if (state != State.Idle)
+            {
+                state = State.Normal;
+            }
+
+            velocity = Vector2.zero;
+            isGrounded = false;
+            keepExitVelocity = false;
+            jumpPressPending = false;
+            jumpBufferRemaining = 0;
+            coyoteRemaining = 0;
+
+            transform.position = new Vector3(position.x, position.y, transform.position.z);
+            Physics2D.SyncTransforms();
+        }
+
+        /// <summary>
         /// 进入钩锁摆荡：之后由 GrappleHook 驱动位移，普通移动、跳跃和重力暂停。
         /// </summary>
         public void BeginGrapple()
@@ -307,7 +337,9 @@ namespace HookPlatformer
         }
 
         /// <summary>
-        /// 钩锁状态下跳跃脱离：保留断钩瞬间的速度，并叠加一次空中跳跃的竖直初速度。
+        /// 钩锁状态下跳跃脱离：保留断钩瞬间的速度，仅修改竖直速度。
+        /// 竖直速度低于跳跃初速度时直接设为跳跃初速度（如同一次普通跳跃）；
+        /// 已达到或超过跳跃初速度时保持原样，仅断开钩锁。
         /// </summary>
         public void ApplyGrappleJump(Vector2 exitVelocity)
         {
@@ -319,8 +351,10 @@ namespace HookPlatformer
             if (character != null)
             {
                 float jumpSpeed = Mathf.Sqrt(2f * character.gravity * character.jumpHeight);
-                // 保留向上的分量，向下的分量由跳跃抵消，保证一定是向上跳。
-                velocity.y = Mathf.Max(velocity.y, 0f) + jumpSpeed;
+                if (velocity.y < jumpSpeed)
+                {
+                    velocity.y = jumpSpeed;
+                }
             }
 
             jumpPressPending = false;
