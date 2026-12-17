@@ -13,6 +13,7 @@ namespace HookPlatformer
     {
         public enum State
         {
+            Idle,
             Normal,
             Grapple
         }
@@ -29,7 +30,9 @@ namespace HookPlatformer
         private Vector2 velocity;
         private bool isGrounded;
         private float facingDirection = 1f;
-        private bool jumpQueued;
+        private bool jumpPressPending;
+        private int jumpBufferRemaining;
+        private int coyoteRemaining;
         private bool keepExitVelocity;
         private bool missingConfigLogged;
 
@@ -70,9 +73,10 @@ namespace HookPlatformer
         {
             ApplyColliderConfig();
 
-            if (InputManager.Instance.JumpPressed)
+            if (state != State.Idle && InputManager.Instance.JumpPressed)
             {
-                jumpQueued = true;
+                // 只锁存按下事件，真正的跳跃判定和帧计数在 FixedUpdate 中处理。
+                jumpPressPending = true;
             }
         }
 
@@ -86,17 +90,28 @@ namespace HookPlatformer
             CharacterConfig character = config != null ? config.character : null;
             if (character == null)
             {
-                jumpQueued = false;
+                jumpPressPending = false;
+                jumpBufferRemaining = 0;
+                coyoteRemaining = 0;
                 LogMissingConfigOnce();
                 return;
             }
 
             missingConfigLogged = false;
 
+            // 剧本状态下的强制待机：不接受输入，只受重力落到地面。
+            if (state == State.Idle)
+            {
+                TickIdle(character);
+                return;
+            }
+
             // Grapple 状态由 GrappleHook 接管运动，本脚本不覆盖它的速度和位移。
             if (state != State.Normal)
             {
-                jumpQueued = false;
+                jumpPressPending = false;
+                jumpBufferRemaining = 0;
+                coyoteRemaining = 0;
                 return;
             }
 
@@ -114,8 +129,12 @@ namespace HookPlatformer
 
             if (!keepExitVelocity)
             {
-                float speedMultiplier = isGrounded ? 1f : character.airControlMultiplier;
-                velocity.x = moveAxis * character.moveSpeed * speedMultiplier;
+                float maxSpeed = character.moveSpeed * (isGrounded ? 1f : character.airControlMultiplier);
+                float targetSpeed = moveAxis * maxSpeed;
+
+                // 按加速度把横向速度推向输入方向的目标速度：
+                // 同方向时加速到最大速度；反方向时先减速到 0，再反向加速到最大速度；无输入时减到 0。
+                velocity.x = Mathf.MoveTowards(velocity.x, targetSpeed, character.moveAcceleration * deltaTime);
             }
 
             if (moveAxis != 0f)
@@ -123,14 +142,7 @@ namespace HookPlatformer
                 facingDirection = Mathf.Sign(moveAxis);
             }
 
-            if (jumpQueued && isGrounded)
-            {
-                velocity.y = Mathf.Sqrt(2f * character.gravity * character.jumpHeight);
-                isGrounded = false;
-            }
-
-            // 空中按下的跳跃直接丢弃，不做缓存。
-            jumpQueued = false;
+            TickJump(character);
 
             velocity.y = Mathf.Max(velocity.y - character.gravity * deltaTime, -character.terminalVelocity);
 
@@ -148,6 +160,115 @@ namespace HookPlatformer
         }
 
         /// <summary>
+        /// 在 FixedUpdate 中处理土狼时间和跳跃预指令输入。
+        /// 所有帧计数均以物理帧为单位。
+        /// </summary>
+        private void TickJump(CharacterConfig character)
+        {
+            // 站在地面时刷新土狼时间；离地后剩余的帧数在本次跳跃判定之后递减。
+            if (isGrounded)
+            {
+                coyoteRemaining = Mathf.Max(0, character.coyoteFrames);
+            }
+
+            // 按下跳跃时写入预指令缓冲。按下当帧若无法跳跃，则之后 jumpBufferFrames 个物理帧内都保留。
+            bool bufferedThisStep = false;
+            if (jumpPressPending)
+            {
+                jumpPressPending = false;
+                jumpBufferRemaining = Mathf.Max(0, character.jumpBufferFrames);
+                bufferedThisStep = jumpBufferRemaining > 0;
+            }
+
+            bool canJump = isGrounded || coyoteRemaining > 0;
+            if (jumpBufferRemaining > 0 && canJump)
+            {
+                velocity.y = Mathf.Sqrt(2f * character.gravity * character.jumpHeight);
+                isGrounded = false;
+                jumpBufferRemaining = 0;
+                coyoteRemaining = 0;
+                return;
+            }
+
+            // 无法起跳时才消耗帧数；刚写入缓冲的这一帧不递减，保证保留完整的 N 帧。
+            if (!bufferedThisStep && jumpBufferRemaining > 0)
+            {
+                jumpBufferRemaining--;
+            }
+
+            if (!isGrounded && coyoteRemaining > 0)
+            {
+                coyoteRemaining--;
+            }
+        }
+
+        /// <summary>
+        /// 强制待机：横向速度立即归零，保留重力并做碰撞，直到落在地面。
+        /// </summary>
+        private void TickIdle(CharacterConfig character)
+        {
+            float deltaTime = Time.fixedDeltaTime;
+            jumpPressPending = false;
+            jumpBufferRemaining = 0;
+            coyoteRemaining = 0;
+            keepExitVelocity = false;
+
+            isGrounded = CheckGrounded(character);
+            velocity.x = 0f;
+            velocity.y = Mathf.Max(velocity.y - character.gravity * deltaTime, -character.terminalVelocity);
+
+            MoveResult result = KinematicBoxMover.Move(
+                boxCollider, velocity * deltaTime, character.skinWidth, character.solidLayerMask);
+            if (result.BlockedX)
+            {
+                velocity.x = 0f;
+            }
+
+            if (result.BlockedUp || result.BlockedDown)
+            {
+                velocity.y = 0f;
+            }
+        }
+
+        /// <summary>
+        /// 强制回到 Idle：断开钩锁、清空速度与所有跳跃缓冲。供总控在剧本状态使用。
+        /// </summary>
+        public void ForceIdle()
+        {
+            GrappleHook hook = GetComponent<GrappleHook>();
+            if (hook != null)
+            {
+                hook.ForceIdle();
+            }
+
+            state = State.Idle;
+            velocity = Vector2.zero;
+            isGrounded = false;
+            keepExitVelocity = false;
+            jumpPressPending = false;
+            jumpBufferRemaining = 0;
+            coyoteRemaining = 0;
+        }
+
+        /// <summary>
+        /// 从强制 Idle 恢复到正常可操作状态。
+        /// </summary>
+        public void ExitIdle()
+        {
+            if (state != State.Idle)
+            {
+                return;
+            }
+
+            state = State.Normal;
+            velocity = Vector2.zero;
+            keepExitVelocity = false;
+            jumpPressPending = false;
+            jumpBufferRemaining = 0;
+            coyoteRemaining = 0;
+        }
+
+        /// <summary>
         /// 进入钩锁摆荡：之后由 GrappleHook 驱动位移，普通移动、跳跃和重力暂停。
         /// </summary>
         public void BeginGrapple()
@@ -155,6 +276,9 @@ namespace HookPlatformer
             state = State.Grapple;
             velocity = Vector2.zero;
             isGrounded = false;
+            jumpPressPending = false;
+            jumpBufferRemaining = 0;
+            coyoteRemaining = 0;
         }
 
         /// <summary>
@@ -166,6 +290,42 @@ namespace HookPlatformer
             state = State.Normal;
             velocity = exitVelocity;
             keepExitVelocity = true;
+        }
+
+        /// <summary>
+        /// 取出并清除本帧锁存的跳跃按下事件。供钩锁在摆荡状态下响应跳跃使用。
+        /// </summary>
+        public bool TryConsumeJumpPress()
+        {
+            if (!jumpPressPending)
+            {
+                return false;
+            }
+
+            jumpPressPending = false;
+            return true;
+        }
+
+        /// <summary>
+        /// 钩锁状态下跳跃脱离：保留断钩瞬间的速度，并叠加一次空中跳跃的竖直初速度。
+        /// </summary>
+        public void ApplyGrappleJump(Vector2 exitVelocity)
+        {
+            state = State.Normal;
+            velocity = exitVelocity;
+            keepExitVelocity = true;
+
+            CharacterConfig character = config != null ? config.character : null;
+            if (character != null)
+            {
+                float jumpSpeed = Mathf.Sqrt(2f * character.gravity * character.jumpHeight);
+                // 保留向上的分量，向下的分量由跳跃抵消，保证一定是向上跳。
+                velocity.y = Mathf.Max(velocity.y, 0f) + jumpSpeed;
+            }
+
+            jumpPressPending = false;
+            jumpBufferRemaining = 0;
+            coyoteRemaining = 0;
         }
 
         /// <summary>

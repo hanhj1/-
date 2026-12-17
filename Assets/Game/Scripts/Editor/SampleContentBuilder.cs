@@ -43,7 +43,7 @@ namespace HookPlatformer.EditorTools
             GameObject groundPrefab = EnsureBlockPrefab("GroundBlock", config, BlockType.Ground, groundLayer);
             GameObject platformPrefab = EnsureBlockPrefab("PlatformBlock", config, BlockType.Platform, groundLayer);
 
-            bool sceneExisted = BuildScene(playerPrefab, groundPrefab, platformPrefab, false);
+            bool sceneExisted = BuildScene(config, playerPrefab, groundPrefab, platformPrefab, false);
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
@@ -70,7 +70,7 @@ namespace HookPlatformer.EditorTools
                 return;
             }
 
-            BuildScene(playerPrefab, groundPrefab, platformPrefab, true);
+            BuildScene(config, playerPrefab, groundPrefab, platformPrefab, true);
             AssetDatabase.SaveAssets();
             Debug.Log("[SampleContentBuilder] 示例场景已重建：" + ScenePath);
         }
@@ -197,6 +197,8 @@ namespace HookPlatformer.EditorTools
             InputConfig input = GetOrCreate<InputConfig>(ConfigFolder + "/InputConfig.asset", out _);
             CharacterArtConfig characterArt = GetOrCreate<CharacterArtConfig>(ConfigFolder + "/CharacterArtConfig.asset", out _);
             EnvironmentArtConfig environmentArt = GetOrCreate<EnvironmentArtConfig>(ConfigFolder + "/EnvironmentArtConfig.asset", out _);
+            CameraScriptConfig cameraScript = GetOrCreate<CameraScriptConfig>(ConfigFolder + "/CameraScriptConfig.asset", out _);
+            CameraConfig camera = GetOrCreate<CameraConfig>(ConfigFolder + "/CameraConfig.asset", out _);
             GameConfig game = GetOrCreate<GameConfig>(ConfigFolder + "/GameConfig.asset", out _);
 
             // 已存在的配置不重置数值，只补齐缺失的引用和图层。
@@ -264,14 +266,50 @@ namespace HookPlatformer.EditorTools
                 game.environmentArt = environmentArt;
             }
 
+            if (cameraScript.steps == null || cameraScript.steps.Length == 0)
+            {
+                cameraScript.steps = CreateDefaultCameraSteps();
+            }
+
+            if (camera.defaultScript == null)
+            {
+                camera.defaultScript = cameraScript;
+            }
+
+            if (game.camera == null)
+            {
+                game.camera = camera;
+            }
+
             EditorUtility.SetDirty(character);
             EditorUtility.SetDirty(grapple);
             EditorUtility.SetDirty(input);
             EditorUtility.SetDirty(characterArt);
             EditorUtility.SetDirty(environmentArt);
+            EditorUtility.SetDirty(cameraScript);
+            EditorUtility.SetDirty(camera);
             EditorUtility.SetDirty(game);
 
             return game;
+        }
+
+        private static CameraScriptConfig.Step[] CreateDefaultCameraSteps()
+        {
+            return new[]
+            {
+                new CameraScriptConfig.Step
+                {
+                    position = new Vector2(-6f, 0f),
+                    moveDuration = 1f,
+                    holdDuration = 1f
+                },
+                new CameraScriptConfig.Step
+                {
+                    position = new Vector2(5f, 1f),
+                    moveDuration = 1f,
+                    holdDuration = 1f
+                }
+            };
         }
 
         private static T GetOrCreate<T>(string path, out bool created) where T : ScriptableObject
@@ -367,16 +405,27 @@ namespace HookPlatformer.EditorTools
         /// </summary>
         private static void SetConfig(Component component, GameConfig config)
         {
+            SetObjectReference(component, "config", config);
+        }
+
+        private static void SetObjectReference(Component component, string fieldName, Object value)
+        {
             SerializedObject serialized = new SerializedObject(component);
-            SerializedProperty property = serialized.FindProperty("config");
-            property.objectReferenceValue = config;
+            SerializedProperty property = serialized.FindProperty(fieldName);
+            if (property == null)
+            {
+                Debug.LogWarning("[SampleContentBuilder] 找不到序列化字段：" + component.GetType().Name + "." + fieldName);
+                return;
+            }
+
+            property.objectReferenceValue = value;
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
         /// <summary>
         /// 创建示例场景。返回 true 表示场景已存在且未覆盖。
         /// </summary>
-        private static bool BuildScene(GameObject playerPrefab, GameObject groundPrefab,
+        private static bool BuildScene(GameConfig config, GameObject playerPrefab, GameObject groundPrefab,
             GameObject platformPrefab, bool overwrite)
         {
             if (!overwrite && File.Exists(ScenePath))
@@ -397,25 +446,38 @@ namespace HookPlatformer.EditorTools
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(27f / 255f, 36f / 255f, 48f / 255f);
             cameraObject.AddComponent<AudioListener>();
+
+            CameraController cameraController = cameraObject.AddComponent<CameraController>();
+            SetConfig(cameraController, config);
             SceneManager.MoveGameObjectToScene(cameraObject, scene);
 
             Place(groundPrefab, scene, "Ground", new Vector3(0f, -3f, 0f), new Vector3(30f, 1f, 1f));
             Place(platformPrefab, scene, "Platform A", new Vector3(-6f, -0.5f, 0f), new Vector3(4f, 0.5f, 1f));
             Place(platformPrefab, scene, "Platform B", new Vector3(5f, 1.5f, 0f), new Vector3(3f, 0.5f, 1f));
-            Place(playerPrefab, scene, "Player", new Vector3(0f, -1.5f, 0f), Vector3.one);
+            GameObject playerInstance = Place(playerPrefab, scene, "Player", new Vector3(0f, -1.5f, 0f), Vector3.one);
+
+            SetObjectReference(cameraController, "followTarget", playerInstance.transform);
+
+            GameObject flowObject = new GameObject("GameFlow");
+            GameFlowController flowController = flowObject.AddComponent<GameFlowController>();
+            SetConfig(flowController, config);
+            SetObjectReference(flowController, "player", playerInstance.GetComponent<PlayerController>());
+            SetObjectReference(flowController, "cameraController", cameraController);
+            SceneManager.MoveGameObjectToScene(flowObject, scene);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorSceneManager.CloseScene(scene, true);
             return false;
         }
 
-        private static void Place(GameObject prefab, Scene scene, string name, Vector3 position, Vector3 scale)
+        private static GameObject Place(GameObject prefab, Scene scene, string name, Vector3 position, Vector3 scale)
         {
             GameObject instance = PrefabUtility.InstantiatePrefab(prefab) as GameObject;
             instance.name = name;
             instance.transform.position = position;
             instance.transform.localScale = scale;
             SceneManager.MoveGameObjectToScene(instance, scene);
+            return instance;
         }
     }
 }

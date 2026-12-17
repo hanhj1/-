@@ -6,10 +6,13 @@ namespace HookPlatformer.Config
     public sealed class CharacterConfig : ScriptableObject
     {
         [Header("移动")]
-        [Tooltip("水平移动速度。无加速过程，有输入时直接达到该速度。")]
+        [Tooltip("水平移动的最大速度。")]
         public float moveSpeed = 8f;
 
-        [Tooltip("空中水平移动速度倍率。1 表示与地面相同。")]
+        [Tooltip("水平移动加速度（米/秒²）。默认 200：在固定物理步长 0.02 秒下，2 个物理帧可加速到默认最大速度 8。")]
+        public float moveAcceleration = 200f;
+
+        [Tooltip("空中水平移动最大速度倍率。1 表示与地面相同。")]
         public float airControlMultiplier = 1f;
 
         [Header("重力与跳跃")]
@@ -21,6 +24,13 @@ namespace HookPlatformer.Config
 
         [Tooltip("跳跃目标高度，运行时换算为起跳初速度。")]
         public float jumpHeight = 2.5f;
+
+        [Header("跳跃手感")]
+        [Tooltip("预指令输入：按下跳跃但当前无法跳跃时，指令保留的物理帧数。之后的这些帧内若可跳跃则立即起跳。0 表示关闭。")]
+        public int jumpBufferFrames = 2;
+
+        [Tooltip("土狼时间：离开可跳跃状态后，仍允许跳跃的物理帧数。0 表示关闭。")]
+        public int coyoteFrames = 1;
 
         [Header("地面与碰撞")]
         [Tooltip("从碰撞盒下边向下检测地面的距离。")]

@@ -57,6 +57,9 @@ namespace HookPlatformer
         public float MoveAxis { get; private set; }
         public Vector2 MoveVector { get; private set; }
 
+        /// <summary>是否接收玩法输入。总控在剧本状态下会关闭它。</summary>
+        public bool GameplayInputEnabled { get; private set; } = true;
+
         public bool JumpPressed { get; private set; }
         public bool JumpHeld { get; private set; }
         public bool JumpReleased { get; private set; }
@@ -106,6 +109,14 @@ namespace HookPlatformer
 
         private void Update()
         {
+            if (!GameplayInputEnabled)
+            {
+                ClearFrameState();
+                ClearVirtualEdgeLatches();
+                ClearVirtualHeldState();
+                return;
+            }
+
             if (config == null || config.input == null)
             {
                 ClearFrameState();
@@ -148,6 +159,25 @@ namespace HookPlatformer
         }
 
         // 触屏 / UI 层调用以下方法注入虚拟输入。
+
+        /// <summary>
+        /// 开启或关闭玩法输入。关闭后键盘、鼠标与虚拟输入全部不生效。
+        /// </summary>
+        public void SetGameplayInputEnabled(bool enabled)
+        {
+            if (GameplayInputEnabled == enabled)
+            {
+                return;
+            }
+
+            GameplayInputEnabled = enabled;
+            if (!enabled)
+            {
+                ClearFrameState();
+                ClearVirtualEdgeLatches();
+                ClearVirtualHeldState();
+            }
+        }
 
         public void SetVirtualMoveAxis(float axis)
         {
@@ -231,6 +261,14 @@ namespace HookPlatformer
             virtualJumpReleasedLatch = false;
             virtualHookPressedLatch = false;
             virtualHookReleasedLatch = false;
+        }
+
+        private void ClearVirtualHeldState()
+        {
+            virtualMoveAxis = 0f;
+            virtualMoveVector = Vector2.zero;
+            virtualJumpHeld = false;
+            virtualHookHeld = false;
         }
 
         private void LogMissingConfigOnce()

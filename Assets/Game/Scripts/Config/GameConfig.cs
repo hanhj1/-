@@ -15,6 +15,10 @@ namespace HookPlatformer.Config
         [Tooltip("键位与瞄准配置。必填。")]
         public InputConfig input;
 
+        [Header("镜头配置")]
+        [Tooltip("摄像头跟随范围与默认剧本配置。")]
+        public CameraConfig camera;
+
         [Header("美术配置")]
         [Tooltip("角色、钩头、绳索的美术引用。可为空，运行时使用占位图。")]
         public CharacterArtConfig characterArt;

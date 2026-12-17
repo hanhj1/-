@@ -140,7 +140,15 @@ namespace HookPlatformer
                     break;
 
                 case HookState.Attached:
-                    TickAttached();
+                    if (player.TryConsumeJumpPress())
+                    {
+                        JumpOff();
+                    }
+                    else
+                    {
+                        TickAttached();
+                    }
+
                     break;
             }
         }
@@ -318,6 +326,29 @@ namespace HookPlatformer
 
             Vector2 tangent = new Vector2(Mathf.Cos(theta), Mathf.Sin(theta));
             player.Velocity = tangent * tangentialSpeed;
+        }
+
+        /// <summary>
+        /// 摆荡中按跳跃：断开钩锁并立刻在空中起跳，保留当前切向速度。
+        /// </summary>
+        private void JumpOff()
+        {
+            Vector2 tangent = new Vector2(Mathf.Cos(theta), Mathf.Sin(theta));
+            Vector2 exitVelocity = tangent * tangentialSpeed * config.grapple.releaseVelocityMultiplier;
+            state = HookState.Idle;
+            player.ApplyGrappleJump(exitVelocity);
+        }
+
+        /// <summary>
+        /// 强制收起钩锁并回到 Idle，不产生松手速度。供总控在剧本状态使用。
+        /// </summary>
+        public void ForceIdle()
+        {
+            state = HookState.Idle;
+            pressQueued = false;
+            releaseQueued = false;
+            tipStopped = false;
+            hookLength = 0f;
         }
 
         private void Release()
