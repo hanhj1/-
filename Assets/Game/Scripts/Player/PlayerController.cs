@@ -124,20 +124,33 @@ namespace HookPlatformer
             InputManager input = InputManager.Instance;
             float moveAxis = input.MoveAxis;
 
-            // 松手继承的速度保留到落地或按下方向键为止。
-            if (keepExitVelocity && (isGrounded || moveAxis != 0f))
+            // 松手继承的速度保留到落地为止。
+            if (keepExitVelocity && isGrounded)
             {
                 keepExitVelocity = false;
             }
 
+            float maxSpeed = character.moveSpeed * (isGrounded ? 1f : character.airControlMultiplier);
+
             if (!keepExitVelocity)
             {
-                float maxSpeed = character.moveSpeed * (isGrounded ? 1f : character.airControlMultiplier);
                 float targetSpeed = moveAxis * maxSpeed;
 
                 // 按加速度把横向速度推向输入方向的目标速度：
                 // 同方向时加速到最大速度；反方向时先减速到 0，再反向加速到最大速度；无输入时减到 0。
                 velocity.x = Mathf.MoveTowards(velocity.x, targetSpeed, character.moveAcceleration * deltaTime);
+            }
+            else if (moveAxis != 0f)
+            {
+                // 保留动量期间只补速度、不降速度：
+                // 输入方向上的当前速度低于目标速度时才加速；已经达到或超过目标速度时保持不变。
+                float inputSign = Mathf.Sign(moveAxis);
+                float targetSpeed = moveAxis * maxSpeed;
+                float speedAlongInput = velocity.x * inputSign;
+                if (speedAlongInput < Mathf.Abs(targetSpeed))
+                {
+                    velocity.x = Mathf.MoveTowards(velocity.x, targetSpeed, character.moveAcceleration * deltaTime);
+                }
             }
 
             if (moveAxis != 0f)
@@ -313,7 +326,7 @@ namespace HookPlatformer
 
         /// <summary>
         /// 退出钩锁摆荡，以 exitVelocity 继续运动。
-        /// 空中不按方向键时保留这份水平速度，否则水平速度会立刻被普通移动覆盖。
+        /// 空中保留这份水平速度；按方向键时只补充到目标速度，不会把高于目标速度的动量降下来。
         /// </summary>
         public void EndGrapple(Vector2 exitVelocity)
         {
